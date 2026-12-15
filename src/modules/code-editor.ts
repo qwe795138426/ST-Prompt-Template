@@ -1,6 +1,6 @@
 import { eventSource, event_types } from '../../../../../events.js';
 import { callGenericPopup, POPUP_TYPE } from '../../../../../popup.js';
-import { settings, EVENT_SETTINGS_CHANGED, getOption } from './ui';
+import { settings, EVENT_SETTINGS_CHANGED } from './ui';
 
 const autoComplete = [
     // ==========================================
@@ -646,19 +646,35 @@ const autoComplete = [
 
 let monaco: any = null;
 
+let setupTimer: number | undefined;
+let active = false;
+
+function onEditorSetting({ id }: { id: string }) {
+    if (id !== '#pt_code_editor') return;
+    window.clearTimeout(setupTimer);
+    if (settings.code_editor && !monaco) setupTimer = window.setTimeout(setupEditor, 1000);
+    else bindEditor();
+}
+
+function bindEditor() {
+    $('#world_popup_entries_list').off('click', '.fa-circle-chevron-down', reloadWorldInfoPage);
+    if (active && settings.code_editor && monaco)
+        $('#world_popup_entries_list').on('click', '.fa-circle-chevron-down', reloadWorldInfoPage);
+}
+
 export async function init() {
-    if (!settings.code_editor || monaco) {
-        eventSource.on(EVENT_SETTINGS_CHANGED, ({ id }: { id: string }) => {
-            const opt = getOption(id);
-            if (opt)
-                window.setTimeout(setupEditor, 1000);
-        });
-    } else {
-        await setupEditor();
-    }
+    active = true;
+    eventSource.on(EVENT_SETTINGS_CHANGED, onEditorSetting);
+    eventSource.on(event_types.APP_READY, bindEditor);
+    if (settings.code_editor && !monaco) await setupEditor();
 }
 
 export async function exit() {
+    active = false;
+    window.clearTimeout(setupTimer);
+    eventSource.removeListener(EVENT_SETTINGS_CHANGED, onEditorSetting);
+    eventSource.removeListener(event_types.APP_READY, bindEditor);
+    $('#world_popup_entries_list').off('click', '.fa-circle-chevron-down', reloadWorldInfoPage);
 }
 
 async function setupEditor() {
@@ -754,10 +770,7 @@ async function setupEditor() {
         }
     });
 
-    eventSource.on(event_types.APP_READY, () => {
-        if (settings.code_editor)
-            $('#world_popup_entries_list').on('click', '.fa-circle-chevron-down', reloadWorldInfoPage);
-    });
+    bindEditor();
 
     console.log(`monaco-editor loaded. `, monaco);
 }

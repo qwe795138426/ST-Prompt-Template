@@ -941,20 +941,17 @@ async function handleCustomGenerated(data: { message: string }, generationId: st
     console.log(`[Prompt Template] processing #${generationId} custom generate in ${end}ms`);
 }
 
-async function handleSwipeDeleted(messageId: number, swipeId: number) {
-    if(settings.enabled === false)
-        return;
-
-    // comparing `undefined` with any other type always returns false, so there shouldn't be any errors.
+async function handleSwipeDeleted(event: number | { messageId: number; swipeId: number }, legacyId?: number) {
+    if (!settings.enabled) return;
+    const messageId = typeof event === 'number' ? event : event.messageId;
+    const swipeId = typeof event === 'number' ? legacyId : event.swipeId;
+    if (swipeId == null || !Number.isInteger(swipeId) || swipeId < 0) return;
     const message = chat[messageId] as Message;
-    // @ts-expect-error: 18048
-    if(message?.variables?.length > message?.swipes?.length) {
-        message.variables?.splice(swipeId, 1);
-    }
-    if(message?.variables_initialized?.[swipeId])
-        message.variables_initialized = message.variables_initialized.splice(swipeId, 1);
-    if(message?.is_ejs_processed?.[swipeId])
-        message.is_ejs_processed = message.is_ejs_processed.splice(swipeId, 1);
+    // Tavern Helper may already have removed this swipe's shared variables.
+    if (Array.isArray(message?.variables) && message.variables.length > (message.swipes?.length ?? 0))
+        message.variables.splice(swipeId, 1);
+    message?.variables_initialized?.splice(swipeId, 1);
+    message?.is_ejs_processed?.splice(swipeId, 1);
 }
 
 const MESSAGE_RENDER_EVENTS = [
@@ -994,6 +991,8 @@ export async function init() {
 export async function exit() {
     eventSource.removeListener(event_types.CHAT_CHANGED, handlePreloadWorldInfo);
     eventSource.removeListener(event_types.WORLDINFO_UPDATED, handleRefreshWorldInfo);
+    eventSource.removeListener(event_types.GENERATION_AFTER_COMMANDS, handleFilterInstall);
+    eventSource.removeListener('js_generation_before_end', handleCustomGenerated);
     eventSource.removeListener(event_types.GENERATION_AFTER_COMMANDS, handleGenerateBefore);
     eventSource.removeListener(event_types.GENERATE_AFTER_DATA, handleGenerateAfter);
     eventSource.removeListener(event_types.CHAT_COMPLETION_SETTINGS_READY, handleChatCompletionReady);

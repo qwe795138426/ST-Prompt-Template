@@ -16,7 +16,13 @@ interface Plugin {
     info: PluginInfo;
 }
 
-export async function init() {
+let starting: Promise<void> | undefined;
+
+export function init() {
+    return starting ??= start();
+}
+
+async function start() {
     await finit();
     await vinit();
     await uinit();
@@ -26,11 +32,15 @@ export async function init() {
 }
 
 export async function exit() {
+    if (!starting) return;
+    // Even a partially failed start may have installed generation listeners.
+    await starting.catch(() => {});
     await fexit();
     await vexit();
     await uexit();
     await eexit();
     await cexit();
+    starting = undefined;
     console.log('ST-Prompt-Template exited');
 }
 
