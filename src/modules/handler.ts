@@ -258,11 +258,10 @@ async function processGenerateAfter(chat: Chat[], type: string = generateType): 
                     buffer: collectPrompts,
                 });
 
-            // Plain text message
-            if (typeof message.content === 'string') {
-                // Processing
+            // BEFORE is per message; each text part sees the buffer left by the preceding part.
+            const transformText = async (text: string, multipart: boolean) => {
                 const prompt = await evalTemplateHandler(
-                    applyRegex(env, message.content, { generate: true, role: message.role }),
+                    applyRegex(env, text, { generate: true, role: message.role }),
                     env,
                     `message #${idx + 1}(${message.role})`,
                     {
@@ -283,48 +282,24 @@ async function processGenerateAfter(chat: Chat[], type: string = generateType): 
                         content: prompt,
                         entries: worldEntries,
                         buffer: collectPrompts + beforeMessage + prompt,
+                        // Only multipart AFTER loaders historically receive the sandbox.
+                        ...(multipart ? { sandbox } : {}),
                     });
 
-                if (prompt != null) {
-                    message.content = beforeMessage + prompt + afterMessage;
-                    collectPrompts += beforeMessage + prompt + afterMessage;
-                }
-            // Text mixed with attachments messages
-            } else if (_.isArray(message.content)) {
-                for (const content of message.content) {
-                    // OAI format
-                    if (content.type === 'text' && content.text) {
-                        // Processing
-                        const prompt = await evalTemplateHandler(
-                            applyRegex(env, content.text, { generate: true, role: message.role }),
-                            env,
-                            `message #${idx + 1}(${message.role})`,
-                            {
-                                options: {
-                                    filename: `generate/${getCurrentChatId()}/${idx}`,
-                                    cache: settings.cache_enabled === 1, // enable for all
-                                },
-                                sandbox
-                            }
-                        );
+                if (prompt == null) return null;
+                const result = beforeMessage + prompt + afterMessage;
+                collectPrompts += result;
+                return result;
+            };
 
-                        // [GENERATE:x:AFTER] or @@generate_after x
-                        const afterMessage = settings.generate_loader_enabled === false
-                            ? ''
-                            : await evaluateWIEntities(env, {
-                                comment: `[GENERATE:${idx}:AFTER]`,
-                                decorator: `@@generate_after ${idx}`,
-                                content: prompt,
-                                entries: worldEntries,
-                                buffer: collectPrompts + beforeMessage + prompt,
-                                sandbox,
-                            });
-
-                        if (prompt != null) {
-                            content.text = beforeMessage + prompt + afterMessage;
-                            collectPrompts += beforeMessage + prompt + afterMessage;
-                        }
-                    }
+            if (typeof message.content === 'string') {
+                const result = await transformText(message.content, false);
+                if (result != null) message.content = result;
+            } else if (Array.isArray(message.content)) {
+                for (const part of message.content) {
+                    if (part.type !== 'text' || !part.text) continue;
+                    const result = await transformText(part.text, true);
+                    if (result != null) part.text = result;
                 }
             }
         }
@@ -343,25 +318,24 @@ async function processGenerateAfter(chat: Chat[], type: string = generateType): 
         
         collectPrompts += after;
 
-        if(generateBefore.trim()) {
-            if(_.isString(chat[0].content)) {
-                chat[0].content = generateBefore + chat[0].content;
-            } else if(Array.isArray(chat[0].content)) {
-                const idx = chat[0].content.findIndex(c => c.type === 'text');
-                // @ts-expect-error: 2339
-                chat[0].content[idx].text = generateBefore + chat[0].content[idx].text;
+        const applyBoundary = (message: Chat, value: string, prepend: boolean) => {
+            const join = (text: string) => prepend ? value + text : text + value;
+            if (typeof message.content === 'string') {
+                message.content = join(message.content);
+            } else if (Array.isArray(message.content)) {
+                const parts = message.content;
+                const step = prepend ? 1 : -1;
+                for (let i = prepend ? 0 : parts.length - 1; i >= 0 && i < parts.length; i += step) {
+                    const part = parts[i];
+                    if (part.type !== 'text') continue;
+                    part.text = join(part.text);
+                    return;
+                }
+                throw new Error('No text part for prompt injection');
             }
-        }
-        if(after.trim()) {
-            if(_.isString(chat[chat.length - 1].content)) {
-                chat[chat.length - 1].content += after;
-            } else if(Array.isArray(chat[chat.length - 1].content)) {
-                // @ts-expect-error: 2339
-                const idx = chat[chat.length - 1].content.findLastIndex(c => c.type === 'text');
-                // @ts-expect-error: 2339
-                chat[0].content[idx].text += after;
-            }
-        }
+        };
+        if (generateBefore.trim()) applyBoundary(chat[0], generateBefore, true);
+        if (after.trim()) applyBoundary(chat[chat.length - 1], after, false);
 
         if (settings.inject_loader_enabled) {
             // @INJECT xxx
