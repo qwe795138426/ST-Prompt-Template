@@ -346,7 +346,7 @@ export function selectActivatedEntries(
     keywords: string | string[],
     condition: ActivateWorldInfoCondition = {}): WorldInfoEntry[] {
     let activated: Set<WorldInfoEntry> = new Set<WorldInfoEntry>();
-    const trigger = _.castArray(keywords).join('\n\n') as string;
+    const trigger: ScanText = { raw: _.castArray(keywords).join('\n\n') };
     for (const data of entries) {
         if (condition.constant != null && data.constant !== condition.constant)
             continue;
@@ -494,21 +494,36 @@ export function selectActivatedEntries(
     return unsorted.sort(getWorldInfoSorter(unsorted));
 }
 
-// Ignore Case
-function transformString(str: string, entry: WorldInfoEntry) {
-    const caseSensitive = entry.caseSensitive ?? world_info_case_sensitive;
-    return caseSensitive ? str : str.toLowerCase();
+// Shared only within one selection, including group scoring.
+type ScanText = { raw: string; lower?: string };
+
+function lowerScanText(raw: string): string {
+    if (raw.length >= 1024 && raw.length <= 65536 && typeof SillyTavern !== 'undefined') {
+        try {
+            const bus = SillyTavern.getContext()?.bus;
+            const compute = bus?.version === 1 ? bus.compute : undefined;
+            if (compute?.version === 1 && typeof compute.lower === 'function') {
+                const result = compute.lower(raw);
+                if (typeof result === 'string') return result;
+            }
+        } catch {
+            // A stale host capability must not interrupt local entry selection.
+            console.warn('[Prompt Template] Shared lowercase unavailable; using local matching.');
+        }
+    }
+    return raw.toLowerCase();
 }
 
 // Keyword matching
-function matchKeys(haystack: string, needle: string, entry: WorldInfoEntry) {
+function matchKeys(text: ScanText, needle: string, entry: WorldInfoEntry) {
     const keyRegex = parseRegexFromString(needle);
     if (keyRegex) {
-        return keyRegex.test(haystack);
+        return keyRegex.test(text.raw);
     }
 
-    haystack = transformString(haystack, entry);
-    const transformedString = transformString(needle, entry);
+    const caseSensitive = entry.caseSensitive ?? world_info_case_sensitive;
+    const haystack = caseSensitive ? text.raw : (text.lower ??= lowerScanText(text.raw));
+    const transformedString = caseSensitive ? needle : needle.toLowerCase();
     const matchWholeWords = entry.matchWholeWords ?? world_info_match_whole_words;
 
     if (matchWholeWords) {
@@ -530,8 +545,7 @@ function matchKeys(haystack: string, needle: string, entry: WorldInfoEntry) {
 }
 
 // Group Scoring
-function getScore(haystack: string, entry: WorldInfoEntry) {
-    const bufferState = haystack;
+function getScore(bufferState: ScanText, entry: WorldInfoEntry) {
     let numberOfPrimaryKeys = 0;
     let numberOfSecondaryKeys = 0;
     let primaryScore = 0;
