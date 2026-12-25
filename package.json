@@ -7,7 +7,7 @@
     "syntax-error": "^1.4.0",
     "tsc": "^2.0.4",
     "xxhash-wasm": "^1.1.0",
-    "zod": "^4.3.6"
+    "zod": "^4.6.6"
   },
   "scripts": {
     "build": "webpack --mode production"
