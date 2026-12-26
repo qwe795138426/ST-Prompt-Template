@@ -527,9 +527,7 @@ function matchKeys(text: ScanText, needle: string, entry: WorldInfoEntry) {
     const matchWholeWords = entry.matchWholeWords ?? world_info_match_whole_words;
 
     if (matchWholeWords) {
-        const keyWords = transformedString.split(/\s+/);
-
-        if (keyWords.length > 1) {
+        if (/\s/.test(transformedString)) {
             return haystack.includes(transformedString);
         } else {
             const regex = new RegExp(`(?:^|\\W)(${_.escapeRegExp(transformedString)})(?:$|\\W)`);
@@ -695,12 +693,12 @@ export async function getEnabledWorldInfoEntries(
     onlyExisting: boolean = true
 ): Promise<WorldInfoEntry[]> {
 
-    let results: WorldInfoEntry[] = [];
+    const results: WorldInfoEntry[] = [];
     const lorebooks = getEnabledLoreBooks(chara, global, persona, charaExtra, chat, onlyExisting);
     for (const book of lorebooks) {
         const worldInfo = await getWorldInfoEntries(book);
         if (worldInfo?.length > 0) {
-            results = results.concat(worldInfo);
+            for (const entry of worldInfo) results.push(entry);
         }
     }
 
